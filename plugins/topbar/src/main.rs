@@ -1899,6 +1899,11 @@ unsafe fn fs_settled(now_fs: bool) -> bool {
     if !FULLSCREEN.load(Relaxed) {
         return false;
     }
+    let fg = GetForegroundWindow();
+    if !fg.is_null() && IsZoomed(fg) != 0 {
+        FS_OFF.set(0);
+        return false; // a maximized window in front: no game is switching over
+    }
     let now = now_ms();
     if FS_OFF.get() == 0 {
         FS_OFF.set(now);
@@ -1920,7 +1925,30 @@ fn covers_monitor(r: RECT, m: RECT, caption: bool, zoomed: bool) -> bool {
     if caption && (r.left < m.left - 1 || r.top < m.top - 1) {
         return false; // its border overhangs: a framed window sized like a maximized one (Firefox after restore, #237)
     }
+    if zoomed && overhangs(r, m) {
+        return false; // a maximized window that draws its own frame (OrcaSlicer) and kept a height without the bar's strip
+    }
     r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+}
+
+/// Both its left and top border are outside the monitor, as a maximized window's are (a fullscreen one sits at the edge).
+fn overhangs(r: RECT, m: RECT) -> bool {
+    r.left < m.left - 1 && r.top < m.top - 1
+}
+
+/// The window in front is maximized over the bar's strip (it got its size before the strip was there): trim it.
+unsafe fn fit_front() {
+    let fg = GetForegroundWindow();
+    if fg.is_null() || IsZoomed(fg) == 0 {
+        return;
+    }
+    let (mut r, mut mi): (RECT, MONITORINFO) = (zeroed(), zeroed());
+    mi.cbSize = size_of::<MONITORINFO>() as u32;
+    GetMonitorInfoW(MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST), &mut mi);
+    GetWindowRect(fg, &mut r);
+    if overhangs(r, mi.rcMonitor) {
+        fit_maximized(fg, &mi.rcWork as *const RECT as isize);
+    }
 }
 
 /// True when no app window is on screen (none open, or all minimized: Win+D): the user is looking at the desktop.
@@ -1931,6 +1959,14 @@ unsafe fn desktop_now() -> bool {
 unsafe fn fs_update(hwnd: HWND) {
     second::update(hwnd);
     let fs = fs_settled(fullscreen_now(hwnd));
+    if !fs {
+        fit_front();
+        // it has left fullscreen for good: minimized later, it must not count as a game coming back
+        let fg = GetForegroundWindow();
+        if fg as isize == FS_WND.get() && IsIconic(fg) == 0 {
+            FS_WND.set(0);
+        }
+    }
     // a fullscreen game keeps the screen: the pointer at the bottom edge does not bring the bar (games park it at the
     // edges all the time); Win opens Start, which brings the bar with it
     let mut pt = POINT { x: 0, y: 0 };
@@ -3720,6 +3756,8 @@ mod tests {
         assert!(!covers_monitor(m, m, true, true)); // a maximized window is never a game
         assert!(!covers_monitor(RECT { left: -8, top: -8, right: 1928, bottom: 1088 }, m, true, false)); // same, IsZoomed false (#237)
         assert!(!covers_monitor(RECT { left: 0, top: 0, right: 1920, bottom: 1032 }, m, false, false)); // leaves the bar's strip
+        assert!(!covers_monitor(RECT { left: -7, top: -7, right: 1927, bottom: 1087 }, m, false, true)); // frameless maximized (OrcaSlicer)
+        assert!(covers_monitor(m, m, false, true)); // a browser in F11 can stay "maximized"
     }
 
     fn pinned_and_running_items_can_be_reordered_together() {
