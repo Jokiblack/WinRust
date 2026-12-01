@@ -1847,10 +1847,64 @@ unsafe fn bar_step(hwnd: HWND) {
     }
 }
 
-/// True when the foreground window covers the whole primary monitor (game, F11 video, presentation).
+/// True when a window covers the whole primary monitor (game, F11 video, presentation).
 /// A maximized window does not: the bar's reserved strip keeps it below the bar.
 unsafe fn fullscreen_now(bar: HWND) -> bool {
-    fg_covers(bar).is_some_and(|m| (m.left, m.top) == (0, 0))
+    covered(bar, RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) })
+}
+
+/// A window covers monitor `m`: the foreground one if it is there, else (the user works on another monitor) its front window.
+unsafe fn covered(bar: HWND, m: RECT) -> bool {
+    let fg = GetForegroundWindow();
+    // the desktop is one window over all monitors: a click on it says nothing about this one
+    if !fg.is_null() && on_monitor(fg, m) && !matches!(class_of(fg).as_str(), "Progman" | "WorkerW") {
+        return fg_covers(bar).is_some();
+    }
+    let mut a = (m, false);
+    EnumWindows(Some(front_covers), &mut a as *mut _ as isize);
+    a.1
+}
+
+unsafe fn on_monitor(h: HWND, m: RECT) -> bool {
+    let mut mi: MONITORINFO = zeroed();
+    mi.cbSize = size_of::<MONITORINFO>() as u32;
+    GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi);
+    let r = mi.rcMonitor;
+    (r.left, r.top, r.right, r.bottom) == (m.left, m.top, m.right, m.bottom)
+}
+
+/// Front to back: the first app window on the monitor decides. Overlays and always-on-top ones that do not cover it do not.
+unsafe extern "system" fn front_covers(h: HWND, lp: isize) -> i32 {
+    let a = &mut *(lp as *mut (RECT, bool));
+    let mut cloaked = 0u32;
+    DwmGetWindowAttribute(h, 14, &mut cloaked as *mut _ as *mut _, 4);
+    let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+    if IsWindowVisible(h) == 0 || IsIconic(h) != 0 || cloaked != 0 || ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT) != 0 || !on_monitor(h, a.0) {
+        return 1;
+    }
+    let mut r: RECT = zeroed();
+    GetWindowRect(h, &mut r);
+    if r.right <= r.left || r.bottom <= r.top {
+        return 1;
+    }
+    a.1 = covers(h, a.0);
+    (!a.1 && ex & WS_EX_TOPMOST != 0) as i32
+}
+
+unsafe fn class_of(h: HWND) -> String {
+    let mut cls = [0u16; 64];
+    let n = GetClassNameW(h, cls.as_mut_ptr(), 64).max(0) as usize;
+    String::from_utf16_lossy(&cls[..n])
+}
+
+unsafe fn covers(h: HWND, m: RECT) -> bool {
+    if matches!(class_of(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "RustExplorer") {
+        return false; // the desktop itself is full size (rs-shell's desktop is a rust-explorer window; a file manager is never "fullscreen")
+    }
+    let mut r: RECT = zeroed();
+    GetWindowRect(h, &mut r);
+    let caption = GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION;
+    covers_monitor(r, m, caption, IsZoomed(h) != 0)
 }
 
 /// The monitor the foreground window covers whole, if it covers one.
@@ -1873,15 +1927,7 @@ unsafe fn fg_covers(bar: HWND) -> Option<RECT> {
     if IsIconic(fg) != 0 {
         return (fg as isize == FS_WND.get()).then_some(m);
     }
-    let mut cls = [0u16; 64];
-    let n = GetClassNameW(fg, cls.as_mut_ptr(), 64).max(0) as usize;
-    if matches!(String::from_utf16_lossy(&cls[..n]).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "RustExplorer") {
-        return None; // the desktop itself is full size (rs-shell's desktop is a rust-explorer window; a file manager is never "fullscreen")
-    }
-    let mut r: RECT = zeroed();
-    GetWindowRect(fg, &mut r);
-    let caption = GetWindowLongW(fg, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION;
-    let fs = covers_monitor(r, m, caption, IsZoomed(fg) != 0);
+    let fs = covers(fg, m);
     if fs {
         FS_WND.set(fg as isize);
     }
@@ -1959,8 +2005,8 @@ unsafe fn desktop_now() -> bool {
 unsafe fn fs_update(hwnd: HWND) {
     second::update(hwnd);
     let fs = fs_settled(fullscreen_now(hwnd));
+    fit_front();
     if !fs {
-        fit_front();
         // it has left fullscreen for good: minimized later, it must not count as a game coming back
         let fg = GetForegroundWindow();
         if fg as isize == FS_WND.get() && IsIconic(fg) == 0 {
