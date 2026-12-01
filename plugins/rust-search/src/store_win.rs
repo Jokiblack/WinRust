@@ -211,7 +211,7 @@ pub unsafe fn open(main: HWND) {
     GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY), &mut mi);
     let wa = mi.rcWork;
     let (w, h) = (((SW as f32 * scale) as i32).min(wa.right - wa.left), ((SH as f32 * scale) as i32).min(wa.bottom - wa.top));
-    let title = wide(t!("Магазин модов WinRust", "WinRust mod store", ja: "WinRust MOD ストア", pt: "Loja de mods da WinRust", zh: "WinRust 模组商店"));
+    let title = wide(t!("Магазин модов WinRust", "WinRust mod store", ja: "WinRust MOD ストア", pt: "Tienda de mods de WinRust", zh: "WinRust 模组商店"));
     let hw = CreateWindowExW(WS_EX_APPWINDOW, cls.as_ptr(), title.as_ptr(), WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU, wa.left + (wa.right - wa.left - w) / 2, wa.top + (wa.bottom - wa.top - h) / 2, w, h, null_mut(), null_mut(), GetModuleHandleW(null()), null());
     if hw.is_null() {
         return;
@@ -430,13 +430,13 @@ unsafe fn draw(dc: HDC, w: i32, hgt: i32) {
     let state = ss(|s| s.list.as_ref().map(|l| l.is_some()));
     let centre = rect((SIDE, GRID_TOP + 60, SW - SIDE, GRID_TOP + 120));
     match state {
-        None => text(dc, fonts[F_NAME], dim, centre, t!("Загружаем каталог…", "Loading the catalog…", ja: "カタログを読み込み中…", pt: "Carregando o catálogo…", zh: "正在加载目录…"), DT_SINGLELINE | DT_VCENTER | DT_CENTER),
-        Some(false) => text(dc, fonts[F_NAME], dim, centre, t!("Нет связи с GitHub. Установленные моды продолжают работать", "No connection to GitHub. Installed mods keep working", ja: "GitHub に接続できません。インストール済みの MOD は動作します", pt: "Sem conexão com o GitHub. Os mods instalados continuam funcionando", zh: "无法连接 GitHub。已安装的模组仍可使用"), DT_SINGLELINE | DT_VCENTER | DT_CENTER),
+        None => text(dc, fonts[F_NAME], dim, centre, t!("Загружаем каталог…", "Loading the catalog…", ja: "カタログを読み込み中…", pt: "Cargando el catálogo…", zh: "正在加载目录…"), DT_SINGLELINE | DT_VCENTER | DT_CENTER),
+        Some(false) => text(dc, fonts[F_NAME], dim, centre, t!("Нет связи с GitHub. Установленные моды продолжают работать", "No connection to GitHub. Installed mods keep working", ja: "GitHub に接続できません。インストール済みの MOD は動作します", pt: "Sin conexión con GitHub. Los mods instalados siguen funcionando", zh: "无法连接 GitHub。已安装的模组仍可使用"), DT_SINGLELINE | DT_VCENTER | DT_CENTER),
         Some(true) if all.is_empty() => {
-            text(dc, fonts[F_NAME], txt, centre, t!("В магазине пока нет модов", "No mods in the store yet", ja: "ストアにはまだ MOD がありません", pt: "Ainda não há mods na loja", zh: "商店里还没有模组"), DT_SINGLELINE | DT_VCENTER | DT_CENTER);
-            text(dc, fonts[F_BODY], dim, rect((SIDE, GRID_TOP + 120, SW - SIDE, GRID_TOP + 150)), t!("Сделайте первый: «Сделать свой мод» внизу — после проверки модератором он появится у всех", "Make the first one: \"Make your own mod\" below — once a moderator checks it, everyone gets it", ja: "最初の MOD を作りましょう: 下の「自分の MOD を作る」— モデレーターの確認後、全員に届きます", pt: "Crie o primeiro: \"Criar seu mod\" abaixo — depois que um moderador verificar, todos recebem", zh: "来做第一个吧：点下方的“制作自己的模组”——审核通过后所有人都能用上"), DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+            text(dc, fonts[F_NAME], txt, centre, t!("В магазине пока нет модов", "No mods in the store yet", ja: "ストアにはまだ MOD がありません", pt: "Aún no hay mods en la tienda", zh: "商店里还没有模组"), DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+            text(dc, fonts[F_BODY], dim, rect((SIDE, GRID_TOP + 120, SW - SIDE, GRID_TOP + 150)), t!("Сделайте первый: «Сделать свой мод» внизу — после проверки модератором он появится у всех", "Make the first one: \"Make your own mod\" below — once a moderator checks it, everyone gets it", ja: "最初の MOD を作りましょう: 下の「自分の MOD を作る」— モデレーターの確認後、全員に届きます", pt: "Crea el primero: \"Crea tu propio mod\", abajo. Cuando un moderador lo verifique, llegará a todos", zh: "来做第一个吧：点下方的“制作自己的模组”——审核通过后所有人都能用上"), DT_SINGLELINE | DT_VCENTER | DT_CENTER);
         }
-        Some(true) if vis.is_empty() => text(dc, fonts[F_NAME], dim, centre, t!("Ничего не найдено", "Nothing found", ja: "見つかりません", pt: "Nada encontrado", zh: "未找到"), DT_SINGLELINE | DT_VCENTER | DT_CENTER),
+        Some(true) if vis.is_empty() => text(dc, fonts[F_NAME], dim, centre, t!("Ничего не найдено", "Nothing found", ja: "見つかりません", pt: "No se ha encontrado nada", zh: "未找到"), DT_SINGLELINE | DT_VCENTER | DT_CENTER),
         _ => {}
     }
     let mut g: *mut GpGraphics = null_mut();
@@ -460,7 +460,7 @@ unsafe fn draw(dc: HDC, w: i32, hgt: i32) {
         let (bt, bc, bb) = if *ok {
             (t!("✓ Проверено", "✓ Checked", ja: "✓ 確認済み", pt: "✓ Verificado", zh: "✓ 已审核"), acc, mix(card_bg, acc, 0.2))
         } else {
-            (t!("Не проверено", "Not checked", ja: "未確認", pt: "Não verificado", zh: "未审核"), dim, mix(card_bg, txt, 0.08))
+            (t!("Не проверено", "Not checked", ja: "未確認", pt: "Sin verificar", zh: "未审核"), dim, mix(card_bg, txt, 0.08))
         };
         let badge = (r.2 - 18 - 128, r.1 + 18, r.2 - 18, r.1 + 44);
         rr(g, badge, 13, bb);
@@ -469,9 +469,9 @@ unsafe fn draw(dc: HDC, w: i32, hgt: i32) {
         let bhot = hover == Some(Hit::Button(k));
         let doing = busy.as_deref() == Some(e.file.as_str());
         let (fill_c, label, lc) = if doing {
-            (mix(card_bg, txt, 0.1), t!("Загрузка…", "Downloading…", ja: "ダウンロード中…", pt: "Baixando…", zh: "下载中…"), dim)
+            (mix(card_bg, txt, 0.1), t!("Загрузка…", "Downloading…", ja: "ダウンロード中…", pt: "Descargando…", zh: "下载中…"), dim)
         } else if inst {
-            (if bhot { mix(card_bg, (0xE8, 0x11, 0x23), 0.35) } else { mix(card_bg, txt, 0.1) }, t!("Удалить", "Remove", ja: "削除", pt: "Remover", zh: "移除"), txt)
+            (if bhot { mix(card_bg, (0xE8, 0x11, 0x23), 0.35) } else { mix(card_bg, txt, 0.1) }, t!("Удалить", "Remove", ja: "削除", pt: "Quitar", zh: "移除"), txt)
         } else {
             (if bhot { mix(acc, txt, 0.18) } else { acc }, t!("Установить", "Install", ja: "インストール", pt: "Instalar", zh: "安装"), bg)
         };
@@ -531,18 +531,18 @@ unsafe fn draw(dc: HDC, w: i32, hgt: i32) {
     text(dc, fonts[F_GLYPH], txt, rect((SW - 46, 0, SW, TITLE_H)), "\u{E8BB}", DT_SINGLELINE | DT_VCENTER | DT_CENTER);
 
     // header
-    text(dc, fonts[F_TITLE], txt, rect((SIDE, 50, SW - 340, 92)), t!("Магазин модов", "Mod store", ja: "MOD ストア", pt: "Loja de mods", zh: "模组商店"), DT_SINGLELINE | DT_VCENTER);
-    text(dc, fonts[F_BODY], dim, rect((SIDE, 92, SW - 340, 116)), t!("Фишки от сообщества WinRust. ✓ — проверено и подписано модератором", "Features made by the WinRust community. ✓ means checked and signed by a moderator", ja: "WinRust コミュニティ製の機能。✓ はモデレーターが確認・署名済み", pt: "Recursos feitos pela comunidade da WinRust. ✓ = verificado e assinado por um moderador", zh: "WinRust 社区制作的功能。✓ 表示已由审核员审核并签名"), DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+    text(dc, fonts[F_TITLE], txt, rect((SIDE, 50, SW - 340, 92)), t!("Магазин модов", "Mod store", ja: "MOD ストア", pt: "Tienda de mods", zh: "模组商店"), DT_SINGLELINE | DT_VCENTER);
+    text(dc, fonts[F_BODY], dim, rect((SIDE, 92, SW - 340, 116)), t!("Фишки от сообщества WinRust. ✓ — проверено и подписано модератором", "Features made by the WinRust community. ✓ means checked and signed by a moderator", ja: "WinRust コミュニティ製の機能。✓ はモデレーターが確認・署名済み", pt: "Funciones creadas por la comunidad de WinRust. ✓ significa verificado y firmado por un moderador", zh: "WinRust 社区制作的功能。✓ 表示已由审核员审核并签名"), DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
 
     // search box: typing anywhere filters
     let sb = (SW - SIDE - 280, 62, SW - SIDE, 102);
     rr(g, sb, 20, if hover == Some(Hit::Search) || !filter.is_empty() { c_sel() } else { c_menu_bg() });
     text(dc, fonts[F_GLYPH], dim, rect((sb.0 + 14, sb.1, sb.0 + 40, sb.3)), "\u{E721}", DT_SINGLELINE | DT_VCENTER | DT_CENTER);
-    let (st_text, st_col) = if filter.is_empty() { (t!("Поиск модов", "Search mods", ja: "MOD を検索", pt: "Pesquisar mods", zh: "搜索模组").to_string(), c_faint()) } else { (format!("{filter}\u{2502}"), txt) };
+    let (st_text, st_col) = if filter.is_empty() { (t!("Поиск модов", "Search mods", ja: "MOD を検索", pt: "Buscar mods", zh: "搜索模组").to_string(), c_faint()) } else { (format!("{filter}\u{2502}"), txt) };
     text(dc, fonts[F_BODY], st_col, rect((sb.0 + 46, sb.1, sb.2 - 14, sb.3)), &st_text, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
 
     // tabs with counts
-    let names = [t!("Все", "All", ja: "すべて", pt: "Todos", zh: "全部"), t!("✓ Проверенные", "✓ Checked", ja: "✓ 確認済み", pt: "✓ Verificados", zh: "✓ 已审核"), t!("Установленные", "Installed", ja: "インストール済み", pt: "Instalados", zh: "已安装")];
+    let names = [t!("Все", "All", ja: "すべて", pt: "Todos", zh: "全部"), t!("✓ Проверенные", "✓ Checked", ja: "✓ 確認済み", pt: "✓ Verificado", zh: "✓ 已审核"), t!("Установленные", "Installed", ja: "インストール済み", pt: "Instalado", zh: "已安装")];
     for i in 0..3u8 {
         let l = SIDE + i as i32 * (TAB_W + 10);
         let r = (l, 130, l + TAB_W, 166);
@@ -557,9 +557,9 @@ unsafe fn draw(dc: HDC, w: i32, hgt: i32) {
     // footer
     fill(dc, p(SIDE), p(SH - FOOT_H), p(SW - SIDE), p(SH - FOOT_H) + 1, line);
     for (hit, glyph, label, l, r) in [
-        (Hit::Folder, "\u{E838}", t!("Папка модов", "Mods folder", ja: "MOD フォルダー", pt: "Pasta de mods", zh: "模组文件夹"), SIDE, SIDE + 160),
-        (Hit::Howto, "\u{E897}", t!("Как писать моды", "How to write mods", ja: "MOD の書き方", pt: "Como escrever mods", zh: "如何编写模组"), SIDE + 172, SIDE + 380),
-        (Hit::NewMod, "\u{E70F}", t!("Новый мод", "New mod", ja: "新しい MOD", pt: "Novo mod", zh: "新建模组"), SIDE + 392, SIDE + 560),
+        (Hit::Folder, "\u{E838}", t!("Папка модов", "Mods folder", ja: "MOD フォルダー", pt: "Carpeta de mods", zh: "模组文件夹"), SIDE, SIDE + 160),
+        (Hit::Howto, "\u{E897}", t!("Как писать моды", "How to write mods", ja: "MOD の書き方", pt: "Cómo escribir mods", zh: "如何编写模组"), SIDE + 172, SIDE + 380),
+        (Hit::NewMod, "\u{E70F}", t!("Новый мод", "New mod", ja: "新しい MOD", pt: "Nuevo mod", zh: "新建模组"), SIDE + 392, SIDE + 560),
     ] {
         let c = if hover == Some(hit) { acc } else { dim };
         text(dc, fonts[F_GLYPH], c, rect((l, SH - FOOT_H, l + 22, SH)), glyph, DT_SINGLELINE | DT_VCENTER);

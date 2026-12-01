@@ -1,7 +1,6 @@
 //! topbar: a bar on every other monitor (#124), like Windows 11's: Start, the same pins and windows, the clock. The tray and
 //! the system group stay on the primary one.
-//! shortcut: always horizontal (a side bar or the dock is a plain strip here), the primary monitor's scale, no tooltips,
-//! previews or app menus; a button with several windows steps through them.
+//! shortcut: always horizontal (a side bar or the dock is a plain strip here), the primary monitor's scale, no tooltips; a button with several windows steps through them.
 use super::*;
 use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, HMONITOR};
 
@@ -213,6 +212,7 @@ unsafe fn paint(hwnd: HWND) {
             if !ic.is_null() {
                 DrawIconEx(dc, x + (bw - isz) / 2, mid - isz / 2 - sc(2), ic, isz, isz, 0, null_mut(), DI_NORMAL);
             }
+            draw_overlay(dc, &b.wins, x + (bw + isz) / 2, mid + isz / 2 - sc(2));
             if !b.wins.is_empty() {
                 let pw = if act { sc(18) } else { sc(6) };
                 fill(dc, RECT { left: x + (bw - pw) / 2, top: bot - sc(4), right: x + (bw + pw) / 2, bottom: bot - sc(1) }, if act || att { pal().accent } else { pal().dim }, sc(3));
@@ -244,6 +244,35 @@ unsafe fn panel(hwnd: HWND, kind: fly::Kind) {
     let mut b: RECT = zeroed();
     GetWindowRect(hwnd, &mut b);
     fly::move_to_bar(kind, b, at_top());
+}
+
+/// The button under the pointer on any of these bars.
+pub(crate) fn hot() -> i32 {
+    HOT.get().1
+}
+
+/// Screen x of the middle of button `i`, and the bar's rectangle.
+unsafe fn anchor(hwnd: HWND, i: i32) -> (i32, RECT) {
+    let mut b: RECT = zeroed();
+    GetWindowRect(hwnd, &mut b);
+    let (x0, bw, _) = geometry(b.right - b.left);
+    (b.left + x0 + i * (bw + sc(4)) + bw / 2, b)
+}
+
+/// Right click: the same menus as on the primary bar, next to this one.
+unsafe fn menu(hwnd: HWND, i: i32, x: i32) {
+    let main = BAR.load(Relaxed) as HWND;
+    let (mut cx, b) = anchor(hwnd, i.max(0));
+    match i {
+        CLOCK => return,
+        0 => start_menu(),
+        1.. => app_menu(main, i),
+        _ => {
+            cx = b.left + x;
+            fly::context_menu(x);
+        }
+    }
+    fly::move_menu_to_bar(cx, b, at_top());
 }
 
 unsafe fn press_button(hwnd: HWND, i: i32, msg: u32) {
@@ -282,13 +311,33 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let now = (hwnd, hit(hwnd, x));
             if HOT.replace(now) != now {
                 InvalidateRect(hwnd, null(), 0);
+                // a preview already on screen follows the pointer quickly
+                SetTimer(hwnd, 2, if IsWindowVisible(thumbs::PVWND.get()) != 0 { 120 } else { 450 }, None);
+            }
+        }
+        WM_TIMER if wp == 2 => {
+            KillTimer(hwnd, 2);
+            let (w, i) = HOT.get();
+            if w == hwnd && !fly::any_open() {
+                let (cx, b) = anchor(hwnd, i);
+                if i < 1 || !thumbs::show_preview_at(i, cx, Some(b)) {
+                    thumbs::hide_preview();
+                }
             }
         }
         WM_MOUSELEAVE => {
+            KillTimer(hwnd, 2);
             HOT.set((null_mut(), NONE));
             InvalidateRect(hwnd, null(), 0);
         }
+        WM_RBUTTONDOWN => {
+            KillTimer(hwnd, 2);
+            thumbs::hide_preview();
+            menu(hwnd, hit(hwnd, x), x);
+        }
         WM_LBUTTONDOWN | WM_MBUTTONDOWN => {
+            KillTimer(hwnd, 2);
+            thumbs::hide_preview();
             press_button(hwnd, hit(hwnd, x), msg);
             InvalidateRect(hwnd, null(), 0);
         }

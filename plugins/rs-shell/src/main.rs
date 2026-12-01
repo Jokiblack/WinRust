@@ -61,6 +61,14 @@ fn exe_path(cmd: &str) -> Option<String> {
     path.to_lowercase().ends_with(".exe").then_some(path)
 }
 
+/// `C:\Program Files\x.exe -a` as `cmd /c start` takes it: an unquoted path with spaces would be cut at the first one.
+fn quoted(c: &str) -> String {
+    match c.to_ascii_lowercase().find(".exe") {
+        Some(i) if !c.starts_with('"') && c[..i].contains(' ') => format!("\"{}\"{}", &c[..i + 4], &c[i + 4..]),
+        _ => c.to_string(),
+    }
+}
+
 /// Everything the shell should start at logon (commands for `cmd /c start ""`).
 fn autostart() -> Vec<String> {
     let mut v = vec![];
@@ -197,7 +205,7 @@ fn run_shell() {
     thread::spawn(set_wallpaper); // the first conversion takes a second or two; do not hold up autostart
     let list = autostart();
     log(&format!("autostart: {} entries", list.len()));
-    for c in list {
+    for c in list.iter().map(|c| quoted(c)) {
         let r = quiet("cmd").raw_arg(format!("/c start \"\" {c}")).creation_flags(NO_WINDOW).spawn();
         log(&format!("start {c} -> {:?}", r.map(|_| ())));
     }
@@ -235,9 +243,14 @@ fn hotkey_loop() {
 
 /// Keeps topbar alive; if it will not stay up, hands the session to explorer.exe and ends the shell.
 fn supervise() {
-    let (mut starts, mut since, mut misses) = (0, Instant::now(), 0);
+    let (mut starts, mut since, mut misses, mut dmiss) = (0, Instant::now(), 0, 0);
+    let desktop = dir().join("rust-explorer.exe");
     loop {
         unsafe { EnumWindows(Some(park), 0) };
+        // the desktop too, as in overlay_watch (not while a Settings page holds Explorer)
+        let gone = desktop.exists() && unsafe { FindWindowW(wide("Progman").as_ptr(), wide("rs-desktop").as_ptr()).is_null() };
+        dmiss = if gone && !winrust_common::settings::explorer_lent() && winrust_common::proc::shell_explorers().is_empty() { dmiss + 1 } else { 0 };
+        if dmiss >= 6 { log(&format!("desktop respawn -> {:?}", quiet(&desktop).arg("--desktop").spawn().map(|_| ()))); dmiss = 0; }
         if bar_up() { misses = 0; } else { misses += 1; }
         if misses >= 6 { // ~6 s: the loop ticks every second now
             if since.elapsed() > Duration::from_secs(120) { (starts, since) = (0, Instant::now()); }
@@ -486,6 +499,15 @@ fn main() {
 mod tests {
     use super::{exe_path, may_end_explorer};
     use std::time::Duration;
+    #[test]
+    fn quotes_unquoted_paths_with_spaces() {
+        use super::quoted;
+        assert_eq!(quoted(r"C:\Program Files\N C\a b.exe --startup"), "\"C:\\Program Files\\N C\\a b.exe\" --startup");
+        assert_eq!(quoted("\"C:\\A B\\x.exe\" -s"), "\"C:\\A B\\x.exe\" -s");
+        assert_eq!(quoted(r"C:\x.exe -s"), r"C:\x.exe -s");
+        assert_eq!(quoted("ms-teams:"), "ms-teams:");
+    }
+
     #[test]
     fn ends_explorer_on_markers_or_after_grace() {
         let (s, q) = (Duration::from_secs, Duration::from_secs(8)); // q: Explorer has started nothing new for 8 s

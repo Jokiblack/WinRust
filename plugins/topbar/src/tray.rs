@@ -111,6 +111,34 @@ fn taskband(skip: &mut Vec<HWND>, code: WPARAM, w: HWND, alive: impl Fn(HWND) ->
     true
 }
 
+/// What ITaskbarList3::SetOverlayIcon sends to the task band (undocumented, seen on Windows 11 26200): wp = window, lp = icon or 0.
+pub(crate) const TB_OVERLAY: u32 = WM_USER + 79;
+
+/// The sender's icon may go away after the message: keep our own copy. Closed windows are forgotten.
+unsafe fn set_overlay(w: HWND, icon: HICON) {
+    OVERLAY.with_borrow_mut(|m| {
+        m.retain(|&k, ic| {
+            let keep = k != w as isize && IsWindow(k as HWND) != 0;
+            if !keep { DestroyIcon(*ic); }
+            keep
+        });
+        if icon.is_null() || IsWindow(w) == 0 { return; }
+        let copy = CopyIcon(icon);
+        if !copy.is_null() { m.insert(w as isize, copy); }
+    });
+    InvalidateRect(BAR.load(Relaxed) as HWND, null(), 0);
+    second::invalidate();
+}
+
+/// The overlay icon of a button's windows on the lower right corner of its app icon, whose corner is (right, bottom).
+pub(crate) unsafe fn draw_overlay(dc: HDC, wins: &[HWND], right: i32, bottom: i32) {
+    OVERLAY.with_borrow(|m| {
+        if let Some(&ic) = wins.iter().find_map(|w| m.get(&(*w as isize))) {
+            DrawIconEx(dc, right - sc(10), bottom - sc(10), ic, sc(16), sc(16), 0, null_mut(), DI_NORMAL);
+        }
+    });
+}
+
 pub(crate) unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg != 0 && msg == SH_MSG.get() {
         // ITaskbarList on the task band we named in TaskbandHWND. Tauri's skipTaskbar works this way, and Tauri sends it again
@@ -121,6 +149,10 @@ pub(crate) unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM,
                 SetTimer(bar, 8, 30, None);
             }
         }
+        return 0;
+    }
+    if msg == TB_OVERLAY {
+        set_overlay(wp as HWND, lp as HICON);
         return 0;
     }
     if msg == WM_COPYDATA {

@@ -20,9 +20,9 @@ pub fn size(bytes: u64) -> String {
 /// "73%, on battery" / "100%, plugged in" / "No battery".
 pub fn battery(on_ac: u8, flag: u8, percent: u8) -> String {
     if flag == 128 || flag == 255 || percent > 100 {
-        return t!("Нет батареи", "No battery", ja: "バッテリーなし", pt: "Sem bateria", zh: "无电池").into();
+        return t!("Нет батареи", "No battery", ja: "バッテリーなし", pt: "Sin batería", zh: "无电池").into();
     }
-    let src = if on_ac == 1 { t!("от сети", "plugged in", ja: "電源接続中", pt: "conectado à tomada", zh: "已接通电源") } else { t!("от батареи", "on battery", ja: "バッテリー駆動", pt: "na bateria", zh: "使用电池") };
+    let src = if on_ac == 1 { t!("от сети", "plugged in", ja: "電源接続中", pt: "conectado a la corriente", zh: "已接通电源") } else { t!("от батареи", "on battery", ja: "バッテリー駆動", pt: "con batería", zh: "使用电池") };
     format!("{percent}%, {src}")
 }
 

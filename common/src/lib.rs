@@ -68,7 +68,7 @@ impl Lang {
             Lang::En => "English",
             Lang::Ru => "Русский",
             Lang::Ja => "日本語",
-            Lang::Pt => "Português",
+            Lang::Pt => "Español",
             Lang::Zh => "简体中文",
         }
     }
@@ -91,7 +91,7 @@ impl Lang {
         match s.get(..2) {
             Some("ru") => Lang::Ru,
             Some("ja") => Lang::Ja,
-            Some("pt") => Lang::Pt,
+            Some("pt" | "es") => Lang::Pt,
             Some("zh") => Lang::Zh,
             _ => Lang::En,
         }
@@ -136,7 +136,7 @@ fn lang_of_langid(id: u16) -> Lang {
     match id & 0x3FF {
         0x19 => Lang::Ru,
         0x11 => Lang::Ja,
-        0x16 => Lang::Pt,
+        0x16 | 0x0A => Lang::Pt, // this build holds Spanish in the Portuguese slot
         0x04 => Lang::Zh,
         _ => Lang::En,
     }

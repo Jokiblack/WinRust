@@ -1,3 +1,17 @@
+> [!NOTE]
+> **Fork no oficial de [Lemxy/WinRust](https://github.com/Lemxy/WinRust) v0.7.1.** Todo el mérito del proyecto es de sus autores.
+>
+> Cambios de este fork:
+> - Textos en español. Ocupan el hueco del portugués (código interno `pt`), así que aquí **no hay portugués**. El instalador y `debloat` siguen en inglés.
+> - Barra: grupo de iconos centrado con las ventanas abiertas, sin botón de búsqueda (Win+S), contadores de mensajes (`SetOverlayIcon`), menú del botón derecho y vistas previas en los otros monitores.
+> - Escritorio: miniaturas de .3mf, .stl e imágenes; los iconos ya no saltan al monitor de la izquierda y las recolocaciones automáticas no cambian las posiciones guardadas.
+> - Explorador: sin restos de la selección y nombres largos legibles en miniaturas.
+> - El buscador no usa Alt+Espacio (lo ocupan otras apps).
+> - `rs-shell --enable` (WinRust como único shell): arranca bien las rutas con espacios, recupera el escritorio y se quita al desinstalar.
+> - **No registra el actualizador automático**: instalaría las versiones del proyecto original encima de estas.
+>
+> El .exe no está firmado. Pruébalo antes en otro PC o en una máquina virtual.
+
 <p align="center"><img src="assets/logo.svg" alt="WinRust" width="140"></p>
 
 <h1 align="center">WinRust</h1>
