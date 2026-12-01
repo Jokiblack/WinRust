@@ -138,6 +138,7 @@ fn desk_bottom() -> i32 {
     if bar_up && winrust_common::style::style() == winrust_common::style::Style::Dock { ui::sc(52) } else { ui::sc(8) }
 }
 const THUMB: i32 = 96;
+const AHEAD: usize = 80; // thumbnails asked for ahead of the visible ones
 const WM_THUMB: u32 = WM_APP + 2; // worker -> UI: wp = Box<(era, row, HBITMAP)>
 static GEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0); // bumped on every new listing; stale thumbnails are dropped
 static TX: std::sync::OnceLock<std::sync::mpsc::Sender<(u32, usize, PathBuf, i32)>> = std::sync::OnceLock::new();
@@ -167,7 +168,7 @@ fn follow_bin(list: HWND) {
     let i = ST.with_borrow_mut(|st| st.rows.iter_mut().position(|r| r.name == BIN).inspect(|&i| st.rows[i].icon = -1));
     if let Some(i) = i { put(list, LVM_REDRAWITEMS, i, i as isize); }
 }
-struct Row { name: String, dir: bool, size: u64, time: u64, icon: i32, thumb: i32, hdr: bool } // time: FILETIME ticks; thumb: -2 not asked, -1 asked, >=0 image-list index
+struct Row { name: String, dir: bool, size: u64, time: u64, icon: i32, thumb: i32, hdr: bool } // time: FILETIME ticks; thumb: -2 not asked, -3 asked ahead, -1 asked, >=0 image-list index
 
 /// Back / forward trail of visited folders (one for the whole window, not per tab).
 #[derive(Default)]
@@ -1284,10 +1285,12 @@ mod sh {
         }
     }
 
-    /// Background thumbnail loader: GetImage for each (era, row, path, size) asked for, result posted to the main window.
+    type Job = (u32, usize, PathBuf, i32); // era, row, path, size
+
+    /// Background thumbnail loader: GetImage for each Job asked for, result posted to the main window.
     pub fn start_thumbs(main: isize) -> std::sync::mpsc::Sender<(u32, usize, PathBuf, i32)> {
         let (tx, rx) = std::sync::mpsc::channel::<(u32, usize, PathBuf, i32)>();
-        let queue = std::sync::Arc::new(std::sync::Mutex::new((rx, vec![])));
+        let queue = std::sync::Arc::new(std::sync::Mutex::new((rx, vec![], std::collections::VecDeque::new())));
         for _ in 0..4 {
         let queue = queue.clone();
         std::thread::spawn(move || unsafe {
@@ -1303,6 +1306,7 @@ mod sh {
                     let _ = PostMessageW(Some(HWND(main as *mut c_void)), super::WM_ICON, WPARAM(Box::into_raw(Box::new((era, path, icon))) as usize), LPARAM(0));
                     continue;
                 }
+                let size = size.abs();
                 let Ok(f) = SHCreateItemFromParsingName::<_, _, IShellItemImageFactory>(PCWSTR(wide(&path).as_ptr()), None) else { continue };
                 let Ok(bmp) = f.GetImage(SIZE { cx: size, cy: size }, flags) else { continue };
                 let padded = pad(bmp.0, size);
@@ -1316,13 +1320,17 @@ mod sh {
         tx
     }
 
-    /// The next request: the newest batch first (what is on screen now, not what was scrolled past), top to bottom inside it.
-    pub fn next<T>((rx, stack): &mut (std::sync::mpsc::Receiver<T>, Vec<T>)) -> Option<T> {
-        let first = if stack.is_empty() { Some(rx.recv().ok()?) } else { None };
-        let mut new: Vec<T> = first.into_iter().chain(rx.try_iter()).collect();
+    /// The next request: the newest batch first (what is on screen now, not what was scrolled past), top to bottom inside it;
+    /// then the ones asked for ahead (size < 0).
+    pub fn next((rx, stack, ahead): &mut (std::sync::mpsc::Receiver<Job>, Vec<Job>, std::collections::VecDeque<Job>)) -> Option<Job> {
+        let first = if stack.is_empty() && ahead.is_empty() { Some(rx.recv().ok()?) } else { None };
+        let (later, mut new): (Vec<Job>, Vec<Job>) = first.into_iter().chain(rx.try_iter()).partition(|j| j.3 < 0);
+        ahead.extend(later);
+        // on screen by now: not read twice
+        ahead.retain(|a| !new.iter().any(|j| (j.0, j.1) == (a.0, a.1)));
         new.reverse();
         stack.extend(new);
-        stack.pop()
+        stack.pop().or_else(|| ahead.pop_front())
     }
 
     /// The item's picture, at most `size` on a side, as an HBITMAP the caller deletes. Blocks: for worker threads.
@@ -2282,12 +2290,26 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                             if r.hdr { if it.mask & LVIF_IMAGE != 0 { it.iImage = I_IMAGENONE; } return; }
                             if it.mask & LVIF_IMAGE != 0 {
                                 // the desktop shows a file's thumbnail, once it is there, in place of its icon
-                                if r.thumb == -2 && (*thumbs || desk() && !r.dir) {
-                                    r.thumb = -1;
+                                let ask = r.thumb < -1 && (*thumbs || desk() && !r.dir);
+                                // the next screens, ready before they are scrolled to; topped up once half of them is on screen
+                                let half = (i + AHEAD / 2).min(rows.len() - 1);
+                                let ahead = *thumbs && half > i && rows[half].thumb == -2;
+                                if (ask || ahead) && let Some(tx) = TX.get() {
                                     let (mut size, mut cy) = (0, 0);
                                     ImageList_GetIconSize(*himl as _, &mut size, &mut cy);
-                                    if let Some(tx) = TX.get() { let _ = tx.send((GEN.load(std::sync::atomic::Ordering::Relaxed), i, dir.join(&r.name), size)); }
+                                    let era = GEN.load(Relaxed);
+                                    if ask {
+                                        rows[i].thumb = -1;
+                                        let _ = tx.send((era, i, dir.join(&rows[i].name), size));
+                                    }
+                                    if ahead {
+                                        for (j, r) in rows.iter_mut().enumerate().skip(i + 1).take(AHEAD).filter(|(_, r)| r.thumb == -2) {
+                                            r.thumb = -3;
+                                            let _ = tx.send((era, j, dir.join(&r.name), -size));
+                                        }
+                                    }
                                 }
+                                let r = &mut rows[i];
                                 it.iImage = if (*thumbs || desk()) && r.thumb >= 0 { r.thumb } else if *thumbs { I_IMAGENONE } else {
                                     if r.icon < 0 { r.icon = row_icon(dir.join(&r.name), r.dir); }
                                     if desk() { desktop_icon(r.icon) } else { r.icon }
@@ -2474,7 +2496,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             WM_THUMB => {
                 let (era, row, bmp) = *Box::from_raw(wp as *mut (u32, usize, isize));
                 let (list, himl) = ST.with_borrow(|st| (st.list, st.himl));
-                if era == GEN.load(std::sync::atomic::Ordering::Relaxed) {
+                // a row scrolled to while it was read ahead may come twice
+                if era == GEN.load(Relaxed) && ST.with_borrow(|st| st.rows.get(row).is_some_and(|r| r.thumb < 0)) {
                     let idx = ImageList_Add(himl as _, bmp as _, ptr::null_mut());
                     let ok = idx >= 0 && ST.with_borrow_mut(|st| st.rows.get_mut(row).map(|r| r.thumb = idx).is_some());
                     if ok { put(list, LVM_REDRAWITEMS, row, row as isize); }
@@ -2648,12 +2671,16 @@ mod tests {
     #[test]
     fn newest_requests_go_first_top_to_bottom() {
         let (tx, rx) = std::sync::mpsc::channel();
-        let mut q = (rx, vec![]);
-        for i in [1, 2, 3] { tx.send(i).unwrap(); }
-        assert_eq!(sh::next(&mut q), Some(1));
-        for i in [11, 12] { tx.send(i).unwrap(); }
+        let mut q = (rx, vec![], std::collections::VecDeque::new());
+        let ask = |rows: &[usize], size| for &r in rows { tx.send((0, r, PathBuf::new(), size)).unwrap(); };
+        ask(&[1, 2, 3], 96);
+        ask(&[4, 5, 11], -96);
+        assert_eq!(sh::next(&mut q).unwrap().1, 1);
+        ask(&[11, 12], 96);
+        drop(ask);
         drop(tx);
-        assert_eq!(std::iter::from_fn(|| sh::next(&mut q)).collect::<Vec<_>>(), [11, 12, 2, 3]);
+        // row 11 was asked for ahead and is on screen now: once, at once
+        assert_eq!(std::iter::from_fn(|| sh::next(&mut q)).map(|j| j.1).collect::<Vec<_>>(), [11, 12, 2, 3, 4, 5]);
     }
 
     #[test]
