@@ -259,7 +259,7 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
                 let mut st = c.try_borrow_mut().ok()?;
                 let State { dir, rows, .. } = &mut *st;
                 let r = rows.get_mut(i)?;
-                if r.icon < 0 && !r.hdr { r.icon = icon_of(&dir.join(&r.name), r.dir); }
+                if r.icon < 0 && !r.hdr { r.icon = row_icon(dir.join(&r.name), r.dir); }
                 Some((r.name.clone(), r.dir, r.time, r.size, r.icon, r.hdr))
             });
             let Some((name, is_dir, time, size, icon, hdr)) = row else { return CDRF_DODEFAULT as isize };

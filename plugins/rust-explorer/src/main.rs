@@ -194,6 +194,7 @@ static NAV: AtomicBool = AtomicBool::new(false); // loading from the back / forw
 const WM_NAV: u32 = WM_APP + 3; // wp: 1 back, 2 forward, 3 properties, 4 up (sent from the message loop for Alt+key)
 const WM_DIRSIZE: u32 = WM_APP + 7; // folder-size worker -> UI: wp = Box<(era, folder name, bytes)> (#147)
 const WM_SELECT: u32 = WM_APP + 8; // wp = Box<String>: the row to select once the window is up (started with /select)
+const WM_ICON: u32 = WM_APP + 9; // worker -> UI: wp = Box<(era, full path, icon)>
 const WM_JOB: u32 = WM_APP + 5; // jobs.rs worker finished: wp = Box<Option<String>> (the error, if any)
 
 fn row(name: String, m: Option<&fs::Metadata>) -> Row {
@@ -760,8 +761,32 @@ fn icon_of(p: &PathBuf, dir: bool) -> i32 {
         unsafe { SHGetStockIconInfo(id, SHGSI_SYSICONINDEX, &mut si) };
         return si.iSysImageIndex;
     }
-    let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let own = !dir && matches!(ext.as_str(), "exe" | "lnk" | "ico" | "url" | "scr");
+    shell_icon(p, dir, own_icon(p, dir))
+}
+
+fn own_icon(p: &Path, dir: bool) -> bool {
+    !dir && p.extension().is_some_and(|e| matches!(e.to_string_lossy().to_lowercase().as_str(), "exe" | "lnk" | "ico" | "url" | "scr"))
+}
+
+thread_local! { static TYPE_ICONS: RefCell<std::collections::HashMap<String, i32>> = RefCell::default(); }
+
+fn type_key(p: &Path) -> String { p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default() }
+
+/// icon_of for the rows of a window, from memory: what is not known yet is asked of a worker and shows a blank file meanwhile.
+/// Reading a cold .exe takes up to a second, and the shell makes every other icon request wait for it.
+fn row_icon(p: PathBuf, dir: bool) -> i32 {
+    if desk() { return icon_of(&p, dir); }
+    TYPE_ICONS.with_borrow_mut(|m| {
+        // "/" and "?" are no extensions: the folder and the blank file, looked up before any worker is busy
+        if m.is_empty() { m.extend([("/".into(), shell_icon(Path::new("d"), true, false)), ("?".into(), shell_icon(Path::new("f"), false, false))]); }
+        if dir { return m["/"]; }
+        if let Some(&i) = m.get(&type_key(&p)) && !own_icon(&p, dir) { return i; }
+        if let Some(tx) = TX.get() { let _ = tx.send((GEN.load(Relaxed), 0, p, 0)); } // size 0: the icon
+        m["?"]
+    })
+}
+
+fn shell_icon(p: &Path, dir: bool, own: bool) -> i32 {
     let mut fi: SHFILEINFOW = unsafe { std::mem::zeroed() };
     let attr = if dir { 0x10 } else { 0x80 }; // DIRECTORY / NORMAL
     let flags = SHGFI_SYSICONINDEX | SHGFI_SMALLICON | if own { 0 } else { SHGFI_USEFILEATTRIBUTES };
@@ -964,6 +989,8 @@ fn folder_sizes(h: HWND, dir: PathBuf, names: Vec<String>) {
     if desk() || dir.parent().is_none() || names.is_empty() { return; }
     let (era, hw) = (GEN.load(Relaxed), h as usize);
     std::thread::spawn(move || {
+        // lowest disk priority: the walk must not slow the icons and thumbnails of the same folder
+        unsafe { use windows_sys::Win32::System::Threading::*; SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
         let stale = || GEN.load(Relaxed) != era;
         for name in names {
             let n = tree_size(&dir.join(&name), &stale);
@@ -1260,12 +1287,22 @@ mod sh {
     /// Background thumbnail loader: GetImage for each (era, row, path, size) asked for, result posted to the main window.
     pub fn start_thumbs(main: isize) -> std::sync::mpsc::Sender<(u32, usize, PathBuf, i32)> {
         let (tx, rx) = std::sync::mpsc::channel::<(u32, usize, PathBuf, i32)>();
+        let queue = std::sync::Arc::new(std::sync::Mutex::new((rx, vec![])));
+        for _ in 0..4 {
+        let queue = queue.clone();
         std::thread::spawn(move || unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             // the desktop has its icons already: there only a real thumbnail counts, a file without one keeps its icon
             let flags = if super::desk() { SIIGBF_RESIZETOFIT | SIIGBF_THUMBNAILONLY } else { SIIGBF_BIGGERSIZEOK };
-            for (era, row, path, size) in rx {
+            loop {
+                let job = next(&mut queue.lock().unwrap()); // its own statement: the lock must not last while the file is read
+                let Some((era, row, path, size)) = job else { return };
                 if era != super::GEN.load(std::sync::atomic::Ordering::Relaxed) { continue; }
+                if size == 0 {
+                    let icon = super::shell_icon(&path, false, super::own_icon(&path, false));
+                    let _ = PostMessageW(Some(HWND(main as *mut c_void)), super::WM_ICON, WPARAM(Box::into_raw(Box::new((era, path, icon))) as usize), LPARAM(0));
+                    continue;
+                }
                 let Ok(f) = SHCreateItemFromParsingName::<_, _, IShellItemImageFactory>(PCWSTR(wide(&path).as_ptr()), None) else { continue };
                 let Ok(bmp) = f.GetImage(SIZE { cx: size, cy: size }, flags) else { continue };
                 let padded = pad(bmp.0, size);
@@ -1275,7 +1312,17 @@ mod sh {
                 let _ = PostMessageW(Some(HWND(main as *mut c_void)), super::WM_THUMB, WPARAM(Box::into_raw(b) as usize), LPARAM(0));
             }
         });
+        }
         tx
+    }
+
+    /// The next request: the newest batch first (what is on screen now, not what was scrolled past), top to bottom inside it.
+    pub fn next<T>((rx, stack): &mut (std::sync::mpsc::Receiver<T>, Vec<T>)) -> Option<T> {
+        let first = if stack.is_empty() { Some(rx.recv().ok()?) } else { None };
+        let mut new: Vec<T> = first.into_iter().chain(rx.try_iter()).collect();
+        new.reverse();
+        stack.extend(new);
+        stack.pop()
     }
 
     /// The item's picture, at most `size` on a side, as an HBITMAP the caller deletes. Blocks: for worker threads.
@@ -2242,7 +2289,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                                     if let Some(tx) = TX.get() { let _ = tx.send((GEN.load(std::sync::atomic::Ordering::Relaxed), i, dir.join(&r.name), size)); }
                                 }
                                 it.iImage = if (*thumbs || desk()) && r.thumb >= 0 { r.thumb } else if *thumbs { I_IMAGENONE } else {
-                                    if r.icon < 0 { r.icon = icon_of(&dir.join(&r.name), r.dir); }
+                                    if r.icon < 0 { r.icon = row_icon(dir.join(&r.name), r.dir); }
                                     if desk() { desktop_icon(r.icon) } else { r.icon }
                                 };
                             }
@@ -2287,7 +2334,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                             st.rows.retain(|r| !r.hdr);
                             sort_rows(&mut st.rows, c, asc);
                             add_headers(&mut st.rows);
-                            st.rows.iter_mut().for_each(|r| r.thumb = -2); // rows moved: thumbnails are asked for again
+                            st.rows.iter_mut().for_each(|r| (r.thumb, r.icon) = (-2, -1)); // rows moved: thumbnails and icons are asked for again
                             st.rows.len()
                         });
                         reset_thumbs();
@@ -2407,6 +2454,19 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 let (era, name, n) = *Box::from_raw(wp as *mut (u32, String, u64));
                 if era == GEN.load(Relaxed) {
                     let (list, row) = ST.with_borrow_mut(|st| (st.list, st.rows.iter_mut().position(|r| r.dir && r.name == name).inspect(|&i| st.rows[i].size = n)));
+                    if let Some(i) = row { put(list, LVM_REDRAWITEMS, i, i as isize); }
+                }
+                0
+            }
+            WM_ICON => {
+                let (era, path, icon) = *Box::from_raw(wp as *mut (u32, PathBuf, i32));
+                if !own_icon(&path, false) { TYPE_ICONS.with_borrow_mut(|m| m.insert(type_key(&path), icon)); }
+                if era == GEN.load(Relaxed) {
+                    let (list, row) = ST.with_borrow_mut(|st| {
+                        let row = st.rows.iter().position(|r| !r.hdr && path.ends_with(&r.name) && st.dir.join(&r.name) == path);
+                        if let Some(i) = row { st.rows[i].icon = icon; }
+                        (st.list, row)
+                    });
                     if let Some(i) = row { put(list, LVM_REDRAWITEMS, i, i as isize); }
                 }
                 0
@@ -2583,6 +2643,17 @@ mod tests {
             super::ImageList_Destroy(list);
             super::DESK_IL.set(0);
         }
+    }
+
+    #[test]
+    fn newest_requests_go_first_top_to_bottom() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut q = (rx, vec![]);
+        for i in [1, 2, 3] { tx.send(i).unwrap(); }
+        assert_eq!(sh::next(&mut q), Some(1));
+        for i in [11, 12] { tx.send(i).unwrap(); }
+        drop(tx);
+        assert_eq!(std::iter::from_fn(|| sh::next(&mut q)).collect::<Vec<_>>(), [11, 12, 2, 3]);
     }
 
     #[test]
