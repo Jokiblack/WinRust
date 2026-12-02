@@ -625,6 +625,8 @@ unsafe fn bg_menu(h: HWND) {
         menu::item(m, 12, "\u{E8A9}", lbl, false);
         let lbl = if icons_hidden() { t!("Показать значки рабочего стола", "Show desktop icons", ja: "デスクトップ アイコンを表示", pt: "Mostrar iconos del escritorio", zh: "显示桌面图标") } else { t!("Скрыть значки рабочего стола", "Hide desktop icons", ja: "デスクトップ アイコンを非表示", pt: "Ocultar iconos del escritorio", zh: "隐藏桌面图标") };
         menu::item(m, 7, "\u{E7B3}", lbl, false);
+        menu::sep(m);
+        menu::item(m, 17, "\u{E7F4}", t!("Параметры экрана", "Display settings", ja: "ディスプレイ設定", pt: "Configuración de pantalla", zh: "显示设置"), false);
     }
     menu::sep(m);
     menu::item(m, 4, "\u{E72C}", t!("Обновить", "Refresh", ja: "最新の情報に更新", pt: "Actualizar", zh: "刷新"), false);
@@ -635,6 +637,11 @@ unsafe fn bg_menu(h: HWND) {
     let dir = cur_dir();
     match id {
         7 => set_icons_hidden(!icons_hidden()),
+        17 => { // resolution, refresh, monitors: rust-settings' page, Windows' when it is missing (a process of its own: Windows'
+                // Settings needs this desktop gone for a while)
+            if let Ok(me) = env::current_exe() { let _ = std::process::Command::new(me).args(["--settings", "ms-settings:display"]).spawn(); }
+            return;
+        }
         16 => { SHOW_HIDDEN.fetch_xor(true, Relaxed); } // the reload below lists them
         20..=23 => SORT_COL.store(id as usize - 20, Relaxed), // the reload below sorts again
         30 | 31 => SORT_ASC.store(id == 30, Relaxed),
@@ -2556,6 +2563,10 @@ fn bin_wanted() -> bool {
 }
 
 fn main() {
+    // the desktop menu's "Display settings" (see bg_menu)
+    if env::args().nth(1).as_deref() == Some("--settings") {
+        return winrust_common::settings::open_wait(&env::args().nth(2).unwrap_or_else(|| "ms-settings:display".into()));
+    }
     let bin = bin_wanted();
     if let Some(t) = namespace_target().filter(|_| !bin) {
         // control.exe opens its own window; explorer.exe given a namespace address opens it directly (no folder verb involved)

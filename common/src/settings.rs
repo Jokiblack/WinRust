@@ -277,6 +277,17 @@ pub fn open(uri: &str) {
     std::thread::spawn(move || run(&uri)); // shortcut: dies with the host process, which is long-lived (reshell, topbar)
 }
 
+/// `open` that waits until Windows' Settings is closed instead of leaving it to a thread: for a short-lived process. Never
+/// from the desktop process: lending Explorer the shell ends that process.
+pub fn open_wait(uri: &str) {
+    if let (Some(page), Some(exe)) = (own_page(uri), own_exe()) {
+        if Command::new(exe).arg(page).stdin(Stdio::null()).creation_flags(0x0800_0000).spawn().is_ok() {
+            return;
+        }
+    }
+    run(uri);
+}
+
 #[cfg(test)]
 mod tests {
     use super::own_page;
