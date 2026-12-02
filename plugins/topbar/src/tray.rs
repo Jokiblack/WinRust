@@ -172,6 +172,7 @@ pub(crate) unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM,
 
 thread_local! {
     static LAST_CLICK: Cell<(usize, u32, u32)> = const { Cell::new((0, 0, 0)) }; // (icon window, icon id, tick) of the last left click
+    static WAKE_PID: Cell<u32> = const { Cell::new(0) }; // the app of the last left click, looked at again by tray_wake
 }
 
 /// Posts the same messages explorer would for a click on the icon; the app shows its own window or menu.
@@ -205,12 +206,45 @@ pub(crate) unsafe fn tray_click(t: (HWND, u32, u32, u32), left: bool) {
             [WM_LBUTTONDOWN, WM_LBUTTONUP].into_iter().for_each(post);
             if v4 { post(0x400); } // NIN_SELECT
             if double { post(WM_LBUTTONDBLCLK); }
+            WAKE_PID.set(pid);
+            SetTimer(BAR.load(Relaxed) as HWND, WAKE_TIMER, 700, None);
         }
         (false, v4) => {
             [WM_RBUTTONDOWN, WM_RBUTTONUP].into_iter().for_each(post);
             if v4 { post(WM_CONTEXTMENU); }
         }
     }
+}
+
+pub(crate) const WAKE_TIMER: usize = 12;
+
+/// After a left click: an app that answered by "showing" a window it keeps minimized (NZXT CAM started with --startup: with
+/// Explorer it starts hidden, here minimized, and its show() leaves a minimized window as it is) gets it restored.
+pub(crate) unsafe fn tray_wake(bar: HWND) {
+    KillTimer(bar, WAKE_TIMER);
+    let pid = WAKE_PID.replace(0);
+    let mut fp = 0u32;
+    GetWindowThreadProcessId(GetForegroundWindow(), &mut fp);
+    if pid == 0 || fp == pid {
+        return; // it opened something (a window, its menu)
+    }
+    let mut a = (pid, null_mut::<core::ffi::c_void>() as HWND);
+    EnumWindows(Some(minimized_of), &mut a as *mut _ as isize);
+    if !a.1.is_null() {
+        bring(a.1);
+    }
+}
+
+unsafe extern "system" fn minimized_of(h: HWND, lp: isize) -> i32 {
+    let a = &mut *(lp as *mut (u32, HWND));
+    let mut p = 0u32;
+    GetWindowThreadProcessId(h, &mut p);
+    let caption = GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION;
+    if p == a.0 && IsWindowVisible(h) != 0 && IsIconic(h) != 0 && caption && GetWindow(h, GW_OWNER).is_null() {
+        a.1 = h;
+        return 0;
+    }
+    1
 }
 
 /// Indices into TAPPS of the icons kept on the bar; the rest live in the chevron flyout.
