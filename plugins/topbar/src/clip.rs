@@ -84,6 +84,7 @@ unsafe fn run() {
     wc.hCursor = LoadCursorW(null_mut(), IDC_CROSS);
     wc.lpszClassName = cls.as_ptr();
     RegisterClassW(&wc); // 0 when it exists already (a second clip): fine
+    let prev = GetForegroundWindow(); // where the user was: the chat the snip is pasted into
     let hw = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, cls.as_ptr(), null(), WS_POPUP | WS_VISIBLE, vx, vy, w, h, null_mut(), null_mut(), hi, null());
     if !hw.is_null() {
         super::force_fg(hw);
@@ -91,6 +92,10 @@ unsafe fn run() {
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
             TranslateMessage(&m);
             DispatchMessageW(&m);
+        }
+        // closing hands the foreground to the next window in line (a maximized app), which then covers the chat: go back
+        if !prev.is_null() && IsWindow(prev) != 0 {
+            super::force_fg(prev);
         }
     }
     DeleteObject(orig);
