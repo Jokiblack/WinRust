@@ -1,11 +1,11 @@
-# Instala el fork Jokiblack/WinRust v0.7.1-es.5 como unico shell, con los mismos ajustes que el equipo original.
+# Instala el fork Jokiblack/WinRust v0.7.1-es.6 como unico shell, con los mismos ajustes que el equipo original.
 # PowerShell COMO ADMINISTRADOR. Solo ASCII: asi se lee igual desde un archivo que con irm | iex.
 # -Check: hace las comprobaciones y la descarga, y no cambia nada mas.
 param([switch]$Check)
 & {
     $ErrorActionPreference = 'Stop'
-    $url = 'https://github.com/Jokiblack/WinRust/releases/download/v0.7.1-es.5/WinRust.exe'
-    $sha = 'D8D76AF8FDB7BA9FA4156E42932ACDA39D38DA614BA01E2EABE3AA78E3B4F712'
+    $url = 'https://github.com/Jokiblack/WinRust/releases/download/v0.7.1-es.6/WinRust.exe'
+    $sha = '064D58B2946F6DCD64E706DBE4E9ACEF1167BA687E039327B7563CE3715BB534'
     $bak = "$env:ProgramData\WinRust-backup"
     $pf = $env:ProgramFiles
     $winlogon = 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon'
