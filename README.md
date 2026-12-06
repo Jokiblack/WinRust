@@ -6,6 +6,7 @@
 > - Barra: grupo de iconos centrado con las ventanas abiertas, sin botón de búsqueda (Win+S), contadores de mensajes (`SetOverlayIcon`), menú del botón derecho y vistas previas en los otros monitores.
 > - Barra: ya no se queda escondida después de la pantalla completa ni con ventanas maximizadas sin marco (OrcaSlicer). Con algo a pantalla completa en un monitor, su barra sigue escondida aunque uses otro.
 > - Captura con Win+Shift+S: lo que escribes vuelve a la ventana donde estabas. Escritorio: «Configuración de pantalla» en el clic derecho.
+> - Apps de la Store (ChatGPT) abren desde la búsqueda y Ejecutar; los iconos junto al reloj abren la ventana minimizada de su app (NZXT CAM).
 > - Escritorio: miniaturas de .3mf, .stl e imágenes; los iconos ya no saltan al monitor de la izquierda y las recolocaciones automáticas no cambian las posiciones guardadas.
 > - Explorador: los iconos se cargan en segundo plano y las miniaturas siguientes por adelantado (la ventana no se para en carpetas con muchos archivos), sin restos de la selección y nombres largos legibles en miniaturas.
 > - El buscador no usa Alt+Espacio (lo ocupan otras apps).
