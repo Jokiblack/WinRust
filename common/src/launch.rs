@@ -58,6 +58,9 @@ pub fn program(target: &str) -> bool {
     if target.is_empty() {
         return false;
     }
+    if store_alias(target) {
+        return true;
+    }
     if matches!(ext_of(target).as_str(), "exe" | "com" | "scr") {
         if elevated() && as_session_user(&format!("\"{target}\"")) {
             return true;
@@ -154,6 +157,92 @@ fn as_session_user(cmdline: &str) -> bool {
 }
 
 /// The shell's own "open" association: the last resort, and the normal way for `.msc` / `.cpl` / `.bat`.
+/// A Store app's execution alias (`%LOCALAPPDATA%\Microsoft\WindowsApps\chatgpt-desktop.exe`, also typed bare as
+/// `chatgpt-desktop`) started by its app id. Run as a file, the alias starts nothing while Explorer is not the shell.
+/// false = not an alias, or the app did not start: the caller goes on its usual way.
+pub fn store_alias(target: &str) -> bool {
+    let t = target.trim().trim_matches('"');
+    let path = if t.contains('\\') {
+        std::path::PathBuf::from(t)
+    } else {
+        let Some(base) = std::env::var_os("LOCALAPPDATA") else { return false };
+        let dir = std::path::PathBuf::from(base).join(r"Microsoft\WindowsApps");
+        let name = if t.to_ascii_lowercase().ends_with(".exe") { t.to_string() } else { format!("{t}.exe") };
+        dir.join(name)
+    };
+    alias_app_id(&path).is_some_and(|id| activate_app(&id))
+}
+
+/// The app id inside an APPEXECLINK reparse point (what the aliases in WindowsApps are).
+fn alias_app_id(path: &std::path::Path) -> Option<String> {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+        Storage::FileSystem::{CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, OPEN_EXISTING},
+        System::{IO::DeviceIoControl, Ioctl::FSCTL_GET_REPARSE_POINT},
+    };
+    let w: Vec<u16> = path.as_os_str().encode_wide_z();
+    let mut buf = vec![0u8; 16 * 1024];
+    let mut n = 0u32;
+    unsafe {
+        let h = CreateFileW(w.as_ptr(), 0, FILE_SHARE_READ, std::ptr::null(), OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, std::ptr::null_mut());
+        if h == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let ok = DeviceIoControl(h, FSCTL_GET_REPARSE_POINT, std::ptr::null(), 0, buf.as_mut_ptr().cast(), buf.len() as u32, &mut n, std::ptr::null_mut()) != 0;
+        CloseHandle(h);
+        if !ok {
+            return None;
+        }
+    }
+    parse_appexeclink(&buf[..n as usize])
+}
+
+/// IO_REPARSE_TAG_APPEXECLINK data: tag, length, reserved, version 3, then NUL-ended UTF-16 strings: package family, app id, target exe.
+fn parse_appexeclink(b: &[u8]) -> Option<String> {
+    if b.len() < 12 || u32::from_le_bytes(b[0..4].try_into().ok()?) != 0x8000_001B {
+        return None;
+    }
+    let words: Vec<u16> = b[12..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    let id = words.split(|&c| c == 0).nth(1)?;
+    (!id.is_empty()).then(|| String::from_utf16_lossy(id))
+}
+
+/// Starts a Store app by its app id (IApplicationActivationManager::ActivateApplication). The caller's thread may already
+/// be in COM; a second init on it is harmless.
+pub fn activate_app(aumid: &str) -> bool {
+    use windows_sys::{
+        Win32::System::Com::{CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx},
+        core::GUID,
+    };
+    const CLSID: GUID = GUID::from_u128(0x45ba127d_10a8_46ea_8ab7_56ea9078943c); // ApplicationActivationManager
+    const IID: GUID = GUID::from_u128(0x2e941141_7f97_4756_ba1d_9decde894a3d); // IApplicationActivationManager
+    type Activate = unsafe extern "system" fn(*mut std::ffi::c_void, *const u16, *const u16, i32, *mut u32) -> i32;
+    type Release = unsafe extern "system" fn(*mut std::ffi::c_void) -> u32;
+    let id: Vec<u16> = aumid.encode_utf16().chain([0]).collect();
+    unsafe {
+        CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
+        let mut p: *mut std::ffi::c_void = std::ptr::null_mut();
+        if CoCreateInstance(&CLSID, std::ptr::null_mut(), CLSCTX_LOCAL_SERVER, &IID, &mut p) < 0 || p.is_null() {
+            return false;
+        }
+        let vt = *(p as *const *const usize); // IUnknown (3) then ActivateApplication
+        let mut pid = 0u32;
+        let hr = std::mem::transmute::<usize, Activate>(*vt.add(3))(p, id.as_ptr(), std::ptr::null(), 0, &mut pid);
+        std::mem::transmute::<usize, Release>(*vt.add(2))(p);
+        hr >= 0
+    }
+}
+
+trait WideZ {
+    fn encode_wide_z(&self) -> Vec<u16>;
+}
+impl WideZ for std::ffi::OsStr {
+    fn encode_wide_z(&self) -> Vec<u16> {
+        use std::os::windows::ffi::OsStrExt;
+        self.encode_wide().chain([0]).collect()
+    }
+}
+
 fn shell_execute(target: &str) -> bool {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::{UI::Shell::ShellExecuteW, UI::WindowsAndMessaging::SW_SHOWNORMAL};
@@ -165,6 +254,25 @@ fn shell_execute(target: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::is_program;
+
+    #[test]
+    fn appexeclink_gives_the_app_id() {
+        let mut b = vec![0x1B, 0, 0, 0x80, 0, 0, 0, 0, 3, 0, 0, 0];
+        for s in ["OpenAI.Codex_2p2nqsd0c76g0", "OpenAI.Codex_2p2nqsd0c76g0!App", r"C:\x\ChatGPT.exe", "0"] {
+            b.extend(s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+        }
+        assert_eq!(super::parse_appexeclink(&b).as_deref(), Some("OpenAI.Codex_2p2nqsd0c76g0!App"));
+        b[0] = 0x0C; // a symlink, not an alias
+        assert_eq!(super::parse_appexeclink(&b), None);
+        assert_eq!(super::parse_appexeclink(&[1, 2]), None);
+    }
+
+    #[test]
+    #[ignore = "needs a Store app alias on this machine"]
+    fn reads_a_real_alias() {
+        let p = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").unwrap()).join(r"Microsoft\WindowsApps\chatgpt-desktop.exe");
+        assert_eq!(super::alias_app_id(&p).as_deref(), Some("OpenAI.Codex_2p2nqsd0c76g0!App"));
+    }
 
     #[test]
     fn programs_are_told_from_shell_targets() {

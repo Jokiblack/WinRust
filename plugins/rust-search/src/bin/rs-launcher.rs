@@ -356,7 +356,7 @@ unsafe fn open(h: HWND, reveal: bool) {
     }
     if reveal {
         winrust_common::reveal(&p);
-    } else {
+    } else if !winrust_common::launch::store_alias(&p) {
         ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(&p).as_ptr(), null(), null(), SW_SHOWNORMAL);
     }
 }
@@ -376,6 +376,9 @@ unsafe fn start_cmd(line: &str, admin: bool) -> bool {
     use windows_sys::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW, ShellExecuteExW};
     let (file, args) = run::split_cmd(&run::expand(line), |p| std::path::Path::new(p).exists());
     let (file, args) = run::control_applet(file, args);
+    if !admin && args.is_empty() && winrust_common::launch::store_alias(&file) {
+        return true; // `chatgpt-desktop`: a Store app's alias
+    }
     let (verb, file_w, args_w, dir_w) = (wide(if admin { "runas" } else { "open" }), wide(&file), wide(&args), wide(&std::env::var("USERPROFILE").unwrap_or_default()));
     let mut ei: SHELLEXECUTEINFOW = zeroed();
     ei.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
